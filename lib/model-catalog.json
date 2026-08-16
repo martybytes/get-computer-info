@@ -1,0 +1,103 @@
+{
+  "$comment": "Offline model + quantization catalog for machine-profile AI capability sizing. DATA ONLY - no code. Every number here is printed under 'assumptions' in the generated report so a reader can audit the arithmetic. Refresh by hand; the tool never fetches this from the network.",
+  "schema_version": "1.0",
+  "updated": "2026-08-15",
+
+  "quantization": {
+    "$comment": "bytes_per_param is EFFECTIVE bits-per-weight / 8, including GGUF K-quant block metadata - not the nominal bit count. quality_pct is an approximate community-reported retention vs FP16 and is indicative only.",
+    "FP32":    { "bits_per_weight": 32.00, "bytes_per_param": 4.000, "quality_pct": 100.0, "label": "Full precision",        "note": "Training/reference only; never needed for inference." },
+    "FP16":    { "bits_per_weight": 16.00, "bytes_per_param": 2.000, "quality_pct": 100.0, "label": "Half precision",        "note": "Baseline for quality comparisons." },
+    "BF16":    { "bits_per_weight": 16.00, "bytes_per_param": 2.000, "quality_pct": 100.0, "label": "Brain float16",         "note": "Needs compute capability >= 8.0 (Ampere) or Apple Silicon." },
+    "FP8":     { "bits_per_weight":  8.00, "bytes_per_param": 1.000, "quality_pct":  99.0, "label": "8-bit float",           "note": "Hardware FP8 needs compute capability >= 8.9 (Ada/Hopper)." },
+    "Q8_0":    { "bits_per_weight":  8.50, "bytes_per_param": 1.063, "quality_pct":  99.5, "label": "8-bit, near-lossless",  "note": "Practical upper bound for local inference." },
+    "Q6_K":    { "bits_per_weight":  6.56, "bytes_per_param": 0.820, "quality_pct":  99.0, "label": "6-bit K-quant",         "note": "" },
+    "Q5_K_M":  { "bits_per_weight":  5.67, "bytes_per_param": 0.709, "quality_pct":  98.0, "label": "5-bit K-quant, medium", "note": "" },
+    "Q5_K_S":  { "bits_per_weight":  5.52, "bytes_per_param": 0.690, "quality_pct":  97.5, "label": "5-bit K-quant, small",  "note": "" },
+    "Q4_K_M":  { "bits_per_weight":  4.83, "bytes_per_param": 0.604, "quality_pct":  96.0, "label": "4-bit K-quant, medium", "note": "The default recommendation - best size/quality balance.", "recommended": true },
+    "Q4_K_S":  { "bits_per_weight":  4.58, "bytes_per_param": 0.573, "quality_pct":  95.0, "label": "4-bit K-quant, small",  "note": "" },
+    "Q4_0":    { "bits_per_weight":  4.55, "bytes_per_param": 0.569, "quality_pct":  94.0, "label": "4-bit legacy",          "note": "Superseded by Q4_K_M; still common in older GGUFs." },
+    "IQ4_XS":  { "bits_per_weight":  4.25, "bytes_per_param": 0.531, "quality_pct":  94.0, "label": "4-bit i-quant, extra small", "note": "Slower on CPU than K-quants." },
+    "Q3_K_M":  { "bits_per_weight":  3.91, "bytes_per_param": 0.489, "quality_pct":  90.0, "label": "3-bit K-quant, medium", "note": "Noticeable quality loss." },
+    "IQ3_XXS": { "bits_per_weight":  3.06, "bytes_per_param": 0.383, "quality_pct":  86.0, "label": "3-bit i-quant",         "note": "" },
+    "Q2_K":    { "bits_per_weight":  2.63, "bytes_per_param": 0.329, "quality_pct":  80.0, "label": "2-bit K-quant",         "note": "Last resort; expect real degradation." },
+    "IQ1_S":   { "bits_per_weight":  1.56, "bytes_per_param": 0.195, "quality_pct":  60.0, "label": "1-bit i-quant",         "note": "Experimental." }
+  },
+
+  "kv_cache_dtypes": {
+    "$comment": "bytes per KV element. Matches Ollama's kvCacheBytesPerElement().",
+    "f32":  4.0,
+    "f16":  2.0,
+    "q8_0": 1.0,
+    "q4_0": 0.5
+  },
+
+  "sizing": {
+    "$comment": "Constants used by the required-memory formula. All are stated in the report's 'How this was calculated' block.",
+    "formula": "required = weights + kv_cache + graph_activations + runtime_overhead",
+    "kv_cache_formula": "2 * n_layers * n_kv_heads * head_dim * context * bytes_per_element",
+    "graph_activation_fraction": 0.05,
+    "graph_activation_floor_bytes": 536870912,
+    "cuda_context_overhead_bytes": 429496730,
+    "wddm_desktop_reserve_bytes": 1073741824,
+    "usable_vram_fraction": 0.90,
+    "tight_threshold": 0.90,
+    "bandwidth_efficiency": 0.55,
+    "default_context": 4096,
+    "context_ladder": [2048, 4096, 8192, 16384, 32768, 65536, 131072],
+    "fallback_tok_s_constant": { "cuda": 220, "metal": 160, "rocm": 180, "cpu": 30 }
+  },
+
+  "compute_capability_gates": [
+    { "min": "7.0",  "unlocks": ["FP16 tensor cores"],                          "note": "Volta and later." },
+    { "min": "7.5",  "unlocks": ["INT8 tensor cores"],                          "note": "Turing and later." },
+    { "min": "8.0",  "unlocks": ["BF16", "FlashAttention-2", "vLLM Marlin/AWQ kernels"], "note": "Ampere and later. This is the practical floor for modern inference servers." },
+    { "min": "8.9",  "unlocks": ["FP8"],                                        "note": "Ada Lovelace and later." },
+    { "min": "9.0",  "unlocks": ["FP8 with TMA"],                               "note": "Hopper." },
+    { "min": "10.0", "unlocks": ["FP4"],                                        "note": "Blackwell." }
+  ],
+
+  "training_rules": {
+    "$comment": "Very rough multipliers on model weight size for fine-tuning feasibility. Stated as approximate in the report.",
+    "full_finetune_multiplier": 16.0,
+    "lora_fp16_multiplier": 3.0,
+    "qlora_4bit_multiplier": 1.4
+  },
+
+  "models": [
+    { "name": "Llama 3.2 1B",            "family": "llama",    "params_b":   1.24, "active_params_b":   1.24, "n_layers": 16, "n_kv_heads":  8, "head_dim":  64, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Llama 3.2 3B",            "family": "llama",    "params_b":   3.21, "active_params_b":   3.21, "n_layers": 28, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Llama 3.1 8B",            "family": "llama",    "params_b":   8.03, "active_params_b":   8.03, "n_layers": 32, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Llama 3.3 70B",           "family": "llama",    "params_b":  70.6,  "active_params_b":  70.6,  "n_layers": 80, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Qwen 2.5 3B",             "family": "qwen",     "params_b":   3.09, "active_params_b":   3.09, "n_layers": 36, "n_kv_heads":  2, "head_dim": 128, "max_ctx":  32768, "attention": "gqa" },
+    { "name": "Qwen 2.5 7B",             "family": "qwen",     "params_b":   7.62, "active_params_b":   7.62, "n_layers": 28, "n_kv_heads":  4, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Qwen 2.5 14B",            "family": "qwen",     "params_b":  14.8,  "active_params_b":  14.8,  "n_layers": 48, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Qwen 2.5 32B",            "family": "qwen",     "params_b":  32.8,  "active_params_b":  32.8,  "n_layers": 64, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Qwen 2.5 72B",            "family": "qwen",     "params_b":  72.7,  "active_params_b":  72.7,  "n_layers": 80, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Qwen 2.5 Coder 7B",       "family": "qwen",     "params_b":   7.62, "active_params_b":   7.62, "n_layers": 28, "n_kv_heads":  4, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Qwen 2.5 Coder 32B",      "family": "qwen",     "params_b":  32.8,  "active_params_b":  32.8,  "n_layers": 64, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Mistral 7B v0.3",         "family": "mistral",  "params_b":   7.25, "active_params_b":   7.25, "n_layers": 32, "n_kv_heads":  8, "head_dim": 128, "max_ctx":  32768, "attention": "gqa" },
+    { "name": "Mistral Small 24B",       "family": "mistral",  "params_b":  23.6,  "active_params_b":  23.6,  "n_layers": 40, "n_kv_heads":  8, "head_dim": 128, "max_ctx":  32768, "attention": "gqa" },
+    { "name": "Mixtral 8x7B",            "family": "mixtral",  "params_b":  46.7,  "active_params_b":  12.9,  "n_layers": 32, "n_kv_heads":  8, "head_dim": 128, "max_ctx":  32768, "attention": "gqa", "moe": true, "note": "MoE - all experts must be resident in memory even though only ~12.9B are active per token." },
+    { "name": "Gemma 2 9B",              "family": "gemma",    "params_b":   9.24, "active_params_b":   9.24, "n_layers": 42, "n_kv_heads":  8, "head_dim": 256, "max_ctx":   8192, "attention": "gqa", "sliding_window": 4096, "note": "Alternating sliding-window layers cap KV growth." },
+    { "name": "Gemma 2 27B",             "family": "gemma",    "params_b":  27.2,  "active_params_b":  27.2,  "n_layers": 46, "n_kv_heads": 16, "head_dim": 128, "max_ctx":   8192, "attention": "gqa", "sliding_window": 4096 },
+    { "name": "Gemma 3 4B",              "family": "gemma",    "params_b":   4.30, "active_params_b":   4.30, "n_layers": 34, "n_kv_heads":  4, "head_dim": 256, "max_ctx": 131072, "attention": "gqa", "sliding_window": 1024 },
+    { "name": "Gemma 3 12B",             "family": "gemma",    "params_b":  12.2,  "active_params_b":  12.2,  "n_layers": 48, "n_kv_heads":  8, "head_dim": 256, "max_ctx": 131072, "attention": "gqa", "sliding_window": 1024 },
+    { "name": "Gemma 3 27B",             "family": "gemma",    "params_b":  27.4,  "active_params_b":  27.4,  "n_layers": 62, "n_kv_heads": 16, "head_dim": 128, "max_ctx": 131072, "attention": "gqa", "sliding_window": 1024 },
+    { "name": "Phi-4 14B",               "family": "phi",      "params_b":  14.7,  "active_params_b":  14.7,  "n_layers": 40, "n_kv_heads": 10, "head_dim": 128, "max_ctx":  16384, "attention": "gqa" },
+    { "name": "DeepSeek-R1-Distill 7B",  "family": "qwen",     "params_b":   7.62, "active_params_b":   7.62, "n_layers": 28, "n_kv_heads":  4, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "DeepSeek-R1-Distill 32B", "family": "qwen",     "params_b":  32.8,  "active_params_b":  32.8,  "n_layers": 64, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "DeepSeek-R1-Distill 70B", "family": "llama",    "params_b":  70.6,  "active_params_b":  70.6,  "n_layers": 80, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa" },
+    { "name": "Codestral 22B",           "family": "mistral",  "params_b":  22.2,  "active_params_b":  22.2,  "n_layers": 56, "n_kv_heads":  8, "head_dim": 128, "max_ctx":  32768, "attention": "gqa" },
+    { "name": "DeepSeek V3",             "family": "deepseek", "params_b": 671.0,  "active_params_b":  37.0,  "n_layers": 61, "n_kv_heads":  1, "head_dim": 576, "max_ctx": 131072, "attention": "mla", "moe": true, "note": "MLA collapses KV to a single latent vector - KV cost is far below the GQA formula. Sizing here is indicative only." },
+    { "name": "Llama 4 Scout",           "family": "llama",    "params_b": 109.0,  "active_params_b":  17.0,  "n_layers": 48, "n_kv_heads":  8, "head_dim": 128, "max_ctx": 131072, "attention": "gqa", "moe": true }
+  ],
+
+  "tiers": [
+    { "label": "1-4B",   "params_b":   3.0, "use": "Edge / CPU-friendly, basic chat and classification" },
+    { "label": "7-9B",   "params_b":   8.0, "use": "The sweet spot for a single consumer GPU" },
+    { "label": "13-14B", "params_b":  14.0, "use": "Noticeably stronger reasoning; needs ~10 GB at Q4_K_M" },
+    { "label": "22-32B", "params_b":  32.0, "use": "Strong general/coding models; needs ~20 GB at Q4_K_M" },
+    { "label": "70B",    "params_b":  70.0, "use": "Frontier-adjacent open weights; needs ~42 GB at Q4_K_M" },
+    { "label": "405B+",  "params_b": 405.0, "use": "Multi-GPU server territory" }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "$comment": "Offline GPU lookup for machine-profile. Supplies memory bandwidth and architecture, which nvidia-smi/WMI do NOT report and which are required to estimate tokens/sec. Matching is a case-insensitive substring test against the adapter name, longest pattern first. DATA ONLY.",
+  "schema_version": "1.0",
+  "updated": "2026-08-15",
+
+  "match_rules": {
+    "$comment": "Consumers should normalise the adapter name (strip 'NVIDIA', 'GeForce', 'AMD', 'Radeon', '(R)', 'Laptop GPU', collapse whitespace) then try the longest matching pattern first so 'RTX 5070 Ti' does not match the 'RTX 5070' entry.",
+    "strategy": "longest_substring_ci"
+  },
+
+  "nvidia": [
+    { "pattern": "RTX 5090",       "arch": "Blackwell", "compute_capability": "12.0", "vram_gb":  32, "bandwidth_gbps": 1792, "tensor_cores": true },
+    { "pattern": "RTX 5080",       "arch": "Blackwell", "compute_capability": "12.0", "vram_gb":  16, "bandwidth_gbps":  960, "tensor_cores": true },
+    { "pattern": "RTX 5070 Ti",    "arch": "Blackwell", "compute_capability": "12.0", "vram_gb":  16, "bandwidth_gbps":  896, "tensor_cores": true },
+    { "pattern": "RTX 5070",       "arch": "Blackwell", "compute_capability": "12.0", "vram_gb":  12, "bandwidth_gbps":  672, "tensor_cores": true },
+    { "pattern": "RTX 5060 Ti",    "arch": "Blackwell", "compute_capability": "12.0", "vram_gb":  16, "bandwidth_gbps":  448, "tensor_cores": true },
+    { "pattern": "RTX 5060",       "arch": "Blackwell", "compute_capability": "12.0", "vram_gb":   8, "bandwidth_gbps":  448, "tensor_cores": true },
+    { "pattern": "RTX 4090",       "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  24, "bandwidth_gbps": 1008, "tensor_cores": true },
+    { "pattern": "RTX 4080 SUPER", "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  16, "bandwidth_gbps":  736, "tensor_cores": true },
+    { "pattern": "RTX 4080",       "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  16, "bandwidth_gbps":  717, "tensor_cores": true },
+    { "pattern": "RTX 4070 Ti SUPER", "arch": "Ada",    "compute_capability": "8.9",  "vram_gb":  16, "bandwidth_gbps":  672, "tensor_cores": true },
+    { "pattern": "RTX 4070 Ti",    "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  12, "bandwidth_gbps":  504, "tensor_cores": true },
+    { "pattern": "RTX 4070 SUPER", "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  12, "bandwidth_gbps":  504, "tensor_cores": true },
+    { "pattern": "RTX 4070",       "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  12, "bandwidth_gbps":  504, "tensor_cores": true },
+    { "pattern": "RTX 4060 Ti",    "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  16, "bandwidth_gbps":  288, "tensor_cores": true },
+    { "pattern": "RTX 4060",       "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":   8, "bandwidth_gbps":  272, "tensor_cores": true },
+    { "pattern": "RTX 3090 Ti",    "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":  24, "bandwidth_gbps": 1008, "tensor_cores": true },
+    { "pattern": "RTX 3090",       "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":  24, "bandwidth_gbps":  936, "tensor_cores": true },
+    { "pattern": "RTX 3080 Ti",    "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":  12, "bandwidth_gbps":  912, "tensor_cores": true },
+    { "pattern": "RTX 3080",       "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":  10, "bandwidth_gbps":  760, "tensor_cores": true },
+    { "pattern": "RTX 3070",       "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":   8, "bandwidth_gbps":  448, "tensor_cores": true },
+    { "pattern": "RTX 3060 Ti",    "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":   8, "bandwidth_gbps":  448, "tensor_cores": true },
+    { "pattern": "RTX 3060",       "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":  12, "bandwidth_gbps":  360, "tensor_cores": true },
+    { "pattern": "RTX 2080 Ti",    "arch": "Turing",    "compute_capability": "7.5",  "vram_gb":  11, "bandwidth_gbps":  616, "tensor_cores": true },
+    { "pattern": "RTX 2080",       "arch": "Turing",    "compute_capability": "7.5",  "vram_gb":   8, "bandwidth_gbps":  448, "tensor_cores": true },
+    { "pattern": "RTX 2070",       "arch": "Turing",    "compute_capability": "7.5",  "vram_gb":   8, "bandwidth_gbps":  448, "tensor_cores": true },
+    { "pattern": "RTX 2060",       "arch": "Turing",    "compute_capability": "7.5",  "vram_gb":   6, "bandwidth_gbps":  336, "tensor_cores": true },
+    { "pattern": "GTX 1080 Ti",    "arch": "Pascal",    "compute_capability": "6.1",  "vram_gb":  11, "bandwidth_gbps":  484, "tensor_cores": false },
+    { "pattern": "GTX 1080",       "arch": "Pascal",    "compute_capability": "6.1",  "vram_gb":   8, "bandwidth_gbps":  320, "tensor_cores": false },
+    { "pattern": "GTX 1660",       "arch": "Turing",    "compute_capability": "7.5",  "vram_gb":   6, "bandwidth_gbps":  192, "tensor_cores": false },
+    { "pattern": "B200",           "arch": "Blackwell", "compute_capability": "10.0", "vram_gb": 192, "bandwidth_gbps": 8000, "tensor_cores": true },
+    { "pattern": "H200",           "arch": "Hopper",    "compute_capability": "9.0",  "vram_gb": 141, "bandwidth_gbps": 4800, "tensor_cores": true },
+    { "pattern": "H100",           "arch": "Hopper",    "compute_capability": "9.0",  "vram_gb":  80, "bandwidth_gbps": 3350, "tensor_cores": true },
+    { "pattern": "L40S",           "arch": "Ada",       "compute_capability": "8.9",  "vram_gb":  48, "bandwidth_gbps":  864, "tensor_cores": true },
+    { "pattern": "A100",           "arch": "Ampere",    "compute_capability": "8.0",  "vram_gb":  80, "bandwidth_gbps": 2039, "tensor_cores": true },
+    { "pattern": "A6000",          "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":  48, "bandwidth_gbps":  768, "tensor_cores": true },
+    { "pattern": "A10G",           "arch": "Ampere",    "compute_capability": "8.6",  "vram_gb":  24, "bandwidth_gbps":  600, "tensor_cores": true },
+    { "pattern": "T4",             "arch": "Turing",    "compute_capability": "7.5",  "vram_gb":  16, "bandwidth_gbps":  320, "tensor_cores": true }
+  ],
+
+  "amd": [
+    { "pattern": "RX 7900 XTX", "arch": "RDNA3", "gfx": "gfx1100", "vram_gb": 24, "bandwidth_gbps": 960, "rocm_official": true },
+    { "pattern": "RX 7900 XT",  "arch": "RDNA3", "gfx": "gfx1100", "vram_gb": 20, "bandwidth_gbps": 800, "rocm_official": true },
+    { "pattern": "RX 7800 XT",  "arch": "RDNA3", "gfx": "gfx1101", "vram_gb": 16, "bandwidth_gbps": 624, "rocm_official": false },
+    { "pattern": "RX 7700 XT",  "arch": "RDNA3", "gfx": "gfx1101", "vram_gb": 12, "bandwidth_gbps": 432, "rocm_official": false },
+    { "pattern": "RX 6900 XT",  "arch": "RDNA2", "gfx": "gfx1030", "vram_gb": 16, "bandwidth_gbps": 512, "rocm_official": true },
+    { "pattern": "RX 6800 XT",  "arch": "RDNA2", "gfx": "gfx1030", "vram_gb": 16, "bandwidth_gbps": 512, "rocm_official": true },
+    { "pattern": "RX 9070 XT",  "arch": "RDNA4", "gfx": "gfx1201", "vram_gb": 16, "bandwidth_gbps": 645, "rocm_official": false },
+    { "pattern": "MI300X",      "arch": "CDNA3", "gfx": "gfx942",  "vram_gb": 192, "bandwidth_gbps": 5300, "rocm_official": true },
+    { "pattern": "MI210",       "arch": "CDNA2", "gfx": "gfx90a",  "vram_gb":  64, "bandwidth_gbps": 1638, "rocm_official": true }
+  ],
+
+  "intel": [
+    { "pattern": "Arc B580", "arch": "Battlemage", "vram_gb": 12, "bandwidth_gbps": 456 },
+    { "pattern": "Arc A770", "arch": "Alchemist",  "vram_gb": 16, "bandwidth_gbps": 560 },
+    { "pattern": "Arc A750", "arch": "Alchemist",  "vram_gb":  8, "bandwidth_gbps": 512 }
+  ],
+
+  "apple": {
+    "$comment": "Apple Silicon is unified memory. 'bandwidth_gbps' is the whole SoC memory bandwidth - it is shared with the CPU. Usable GPU working set defaults to roughly 75% of physical RAM (MTLDevice.recommendedMaxWorkingSetSize), tunable via iogpu.wired_limit_mb.",
+    "unified_memory_fraction": 0.75,
+    "chips": [
+      { "pattern": "M4 Max",   "bandwidth_gbps": 546, "gpu_cores": 40, "ane_cores": 16 },
+      { "pattern": "M4 Pro",   "bandwidth_gbps": 273, "gpu_cores": 20, "ane_cores": 16 },
+      { "pattern": "M4",       "bandwidth_gbps": 120, "gpu_cores": 10, "ane_cores": 16 },
+      { "pattern": "M3 Ultra", "bandwidth_gbps": 819, "gpu_cores": 80, "ane_cores": 32 },
+      { "pattern": "M3 Max",   "bandwidth_gbps": 400, "gpu_cores": 40, "ane_cores": 16 },
+      { "pattern": "M3 Pro",   "bandwidth_gbps": 150, "gpu_cores": 18, "ane_cores": 16 },
+      { "pattern": "M3",       "bandwidth_gbps": 100, "gpu_cores": 10, "ane_cores": 16 },
+      { "pattern": "M2 Ultra", "bandwidth_gbps": 800, "gpu_cores": 76, "ane_cores": 32 },
+      { "pattern": "M2 Max",   "bandwidth_gbps": 400, "gpu_cores": 38, "ane_cores": 16 },
+      { "pattern": "M2 Pro",   "bandwidth_gbps": 200, "gpu_cores": 19, "ane_cores": 16 },
+      { "pattern": "M2",       "bandwidth_gbps": 100, "gpu_cores": 10, "ane_cores": 16 },
+      { "pattern": "M1 Ultra", "bandwidth_gbps": 800, "gpu_cores": 64, "ane_cores": 32 },
+      { "pattern": "M1 Max",   "bandwidth_gbps": 400, "gpu_cores": 32, "ane_cores": 16 },
+      { "pattern": "M1 Pro",   "bandwidth_gbps": 200, "gpu_cores": 16, "ane_cores": 16 },
+      { "pattern": "M1",       "bandwidth_gbps":  68, "gpu_cores":  8, "ane_cores": 16 }
+    ]
+  },
+
+  "system_memory": {
+    "$comment": "CPU-side bandwidth for CPU inference / offload estimates: channels * MT/s * 8 bytes / 1000. Used when the collector knows DIMM speed and channel count.",
+    "bytes_per_transfer": 8,
+    "typical_efficiency": 0.65
+  }
+}

@@ -1,130 +1,198 @@
-# Machine Context Report
+# Machine Profile
 
-Read-only diagnostic scripts that map a machine — OS, users/groups, filesystem
-layout, services, scheduled tasks, packages, containers, databases, hardware,
-GPU, network, and security posture — into a single **Markdown** report you can
-hand to an AI assistant (e.g. Claude in a terminal) so it has full context about
-the box you're working on.
+Read-only diagnostic scripts that map a machine — OS, hardware, GPUs, **AI/compute capability**,
+storage, network and shares, users/groups, services, packages, containers, security posture and
+health — into a single canonical `profile.json`, plus **Markdown, CSV, Excel and a self-contained
+interactive HTML report** you can hand to an AI assistant or a colleague.
 
-The whole point is **maximum context without leaking secrets**: the scripts
-never read sensitive files, redact anything secret-shaped they do read, and
-detect services without ever connecting or using credentials.
+The whole point is **maximum context without leaking secrets**: the scripts never read sensitive
+files, redact anything secret-shaped they do read, and detect services without ever connecting or
+using credentials.
 
 ## Platforms
 
-| Platform | Script | Shell / runtime | Status |
-|----------|--------|-----------------|--------|
-| Linux    | `server-audit.sh`        | Bash 4+            | ✅ Available |
-| macOS    | `server-audit-macos.sh`  | Bash/zsh          | 🚧 Planned |
-| Windows  | `server-audit.ps1`       | PowerShell 5+/7   | 🚧 Planned |
+| Platform | Script | Runtime | Status |
+|----------|--------|---------|--------|
+| Windows  | `machine-profile.ps1` | PowerShell 5.1 / 7+ | ✅ **Available** — verified on Windows 11 |
+| Linux    | `machine-profile.sh`  | Bash 4+             | 🚧 To build — `server-audit.sh` is the legacy Markdown-only script |
+| macOS    | `machine-profile-macos.sh` | Bash 3.2-safe  | 🚧 To build |
 
-> The macOS and Windows variants will be added by running the project on each of
-> those machines and adapting the script + this README to that platform's tools.
-> The **security guarantees below apply to every platform** — any new script must
-> preserve all three layers.
+> The Windows collector is the reference implementation. The Linux and macOS collectors are built on
+> the machines they target, so they can be verified against real hardware rather than shipped
+> untested.
+>
+> **Building one?** → **[PORTING.md](PORTING.md)** is the complete build spec (the exact
+> `profile.json` contract, the AI sizing math, and the verification gates).
+> **[PROMPTS.md](PROMPTS.md)** has the copy-paste prompts to drive it.
+
+Everything lives next to the script in `lib/`:
+
+```
+machine-profile.ps1
+lib/
+  report-template.html    the single-file HTML UI (shared by every platform)
+  model-catalog.json      model families + bytes-per-parameter table
+  gpu-catalog.json        GPU → memory bandwidth / architecture lookup
+```
+
+Copy the script **and** `lib/` together. Without `lib/` you still get Markdown, JSON, CSV and Excel —
+the script says what it skipped rather than failing.
 
 ## Security guarantees (all platforms)
 
 Three independent layers, so a miss in one is caught by another:
 
-1. **Sensitive paths are existence-only — never read.** SSH keys, `.env` files,
-   cloud credentials (`.aws`, gcloud, Azure), `.pgpass`, `.netrc`, kubeconfig,
-   `/etc/shadow`, private keys, NetworkManager connections, keystores, etc. are
-   reported as *present, not read*.
-2. **Everything that is read is redacted.** Passwords, tokens, API keys
-   (AWS/GitHub/Slack/OpenAI/GitLab), JWTs, `Bearer`/`Authorization` values,
-   credential-bearing URLs (`user:pass@host`), PEM private-key blocks, and
-   hardware serial numbers / UUIDs are masked.
-3. **No credentialed access, ever.** Databases and services are detected by
-   port + process + version only — never connected to or queried. Environment
-   variables are reported by **name only**, never their values.
+1. **Sensitive paths are existence-only — never read.** SSH keys, `.env` files, cloud credentials
+   (`.aws`, gcloud, Azure), `.pgpass`, `.netrc`, kubeconfig, DPAPI master keys, Credential Manager,
+   SAM/SECURITY hives, `*.pfx`/`*.pem`/`*.key`, `unattend.xml`, browser credential stores and
+   keystores are reported as *present, not read*.
+2. **Everything that is read is redacted.** Passwords, tokens, API keys (AWS/GitHub/Slack/OpenAI/
+   GitLab), JWTs, `Bearer`/`Authorization` values, credential-bearing URLs (`user:pass@host`), PEM
+   private-key blocks, and hardware serial numbers / UUIDs are masked. **The redactor runs over the
+   whole profile before rendering**, so no output format can bypass it.
+3. **No credentialed access, ever.** Databases and services are detected by port + process + version
+   only — never connected to or queried. Environment variables are reported by **name only**.
 
-> ⚠️ The report still contains hostnames, IP/MAC addresses, and a full software
-> inventory. **Treat the output as sensitive — do not commit it to a public
-> repository.** Generated reports (`*_context_*.md`) are gitignored by default.
+Also: **software licence keys and product keys are deliberately not collected**, and CSV cells are
+neutralised against formula injection (`=`, `+`, `-`, `@` prefixes).
+
+> ⚠️ The report still contains hostnames, IP/MAC addresses, and a full software inventory.
+> **Treat the output as sensitive — do not commit it to a public repository.** Generated reports are
+> gitignored by default. Use `-MaskNet` for a shareable copy.
 
 ## Usage
 
-### Linux
+### Windows
+
+```powershell
+.\machine-profile.ps1                          # interactive wizard
+.\machine-profile.ps1 -Level deep -Output .    # everything, every format
+.\machine-profile.ps1 -Help
+```
+
+Run with no parameters on a terminal and a short **wizard** asks for detail level, destination,
+formats, and whether to mask network identifiers. Piped, redirected, scheduled or `-NoWizard` runs
+never prompt — they just print Markdown to stdout.
+
+```powershell
+.\machine-profile.ps1 -Level standard -Output . -Format all
+.\machine-profile.ps1 -Level summary -Screen              # one-pager to the terminal
+.\machine-profile.ps1 -Sections gpu,ai                    # only what you need
+.\machine-profile.ps1 -Skip software,processes
+.\machine-profile.ps1 -MaskNet -Output .                  # shareable: mask IPs/MACs/hostname
+.\machine-profile.ps1 -Compare .\ORION_context_20260801.json -Output .
+```
+
+| Parameter | Effect |
+|-----------|--------|
+| `-Level summary\|standard\|deep` | detail preset (default `standard`) |
+| `-Sections a,b` | collect only these sections |
+| `-Skip a,b` | collect everything except these |
+| `-Format md\|txt\|csv\|html\|json\|xlsx\|all` | default `all` when saving, `md` to screen |
+| `-Output <dir>` / `-ToHome` / `-Screen` | destination |
+| `-MaskNet` | mask IPs/MACs/hostname (shareable report) |
+| `-Compare <old.json>` | also report what changed since that profile |
+| `-NoWizard` | use defaults without prompting |
+| `-Help` | full usage |
+
+Section names: `system, hardware, gpu, ai, storage, network, accounts, services, processes,
+software, containers, security, health, environment`.
+
+**Detail levels.** `summary` ≈ 1 page. `standard` covers every section at sensible depth (running
+services, non-Microsoft scheduled tasks, registry-installed applications). `deep` adds all services,
+all scheduled tasks, MSIX/Store apps, group membership, user profiles, routes, model-cache sizes,
+Python ML framework versions and pending updates. All three finished in about 20–25 s on the test
+machine.
+
+Runs elevated or not. Without elevation, BitLocker status, Windows optional features and TPM detail
+are unavailable — the report says so in its **Coverage** section rather than silently omitting them.
+
+### Linux — 🚧 to build
+
+`machine-profile.sh` will mirror the Windows collector using `lscpu`, `dmidecode`, `lsblk -J`,
+`ip -j`, `ss -tulpn`, `systemctl --output=json`, the native package manager, `nvidia-smi`/`rocm-smi`,
+and `journalctl` (counts only).
+
+The legacy `server-audit.sh` still runs and still produces a useful Markdown report — it just
+predates the `profile.json` contract, so it has no JSON, CSV, Excel or HTML output:
 
 ```bash
 chmod +x server-audit.sh
-
-sudo ./server-audit.sh               # interactive wizard (where + format), root = full coverage
+sudo ./server-audit.sh --output .
 ./server-audit.sh --help
 ```
 
-Run with no flags on a terminal and a short **wizard** asks where the report
-should go (screen / current dir / home / a custom path), the format, scope, and
-whether to mask network identifiers. Run as root for complete coverage.
+### macOS — 🚧 to build
 
-Prefer flags? They skip the wizard and are safe in scripts/cron/SSH:
+`machine-profile-macos.sh` will use `system_profiler`, `sw_vers`, `sysctl`, `scutil`, `diskutil`,
+`pmset`, `launchctl`, `dscl`, `networksetup` and the Homebrew inventory, targeting **bash 3.2** so it
+runs on a stock Mac with nothing installed. Apple Silicon takes a separate AI sizing path — unified
+memory, ~75 % usable working set, bandwidth shared with the CPU.
 
-```bash
-sudo ./server-audit.sh --output .            # save <hostname>_context_<ts>.md here
-sudo ./server-audit.sh --home --format html  # save an .html report to ~
-./server-audit.sh --screen --quick           # quick run, print to terminal
-./server-audit.sh --mask-net --output .      # shareable: mask IPs/MACs/hostname
-./server-audit.sh --no-wizard                # defaults, no prompts
+### Building either one
+
+**[PORTING.md](PORTING.md)** — the complete build spec: the exact `profile.json` key contract, the
+three security layers, per-section native tooling for both platforms, the AI capability math with
+ground-truth checks, and the twelve verification gates.
+
+**[PROMPTS.md](PROMPTS.md)** — what to paste into Claude Code on that machine, plus follow-up and
+course-correction prompts.
+
+## What you get
+
+One run at `-Format all` writes:
+
+| File | What it is |
+|------|-----------|
+| `<host>_context_<ts>.html` | **The interactive report.** Self-contained, opens from `file://`, no server. Search, collapse, sort, theme, print, copy-section, download-JSON. |
+| `<host>_context_<ts>.json` | The canonical `profile.json` — the source of truth every other format is rendered from. |
+| `<host>_context_<ts>.md` | Full Markdown report, summary table at both top and bottom. |
+| `<host>_context_<ts>_profile.md` | A ~1 KB paste-into-a-chat summary. |
+| `<host>_context_<ts>_csv/` | ~22 per-entity CSVs plus `00_summary.csv` (one row per machine — concatenate across a fleet) and `99_facts.csv` (lossless long form). |
+| `<host>_context_<ts>.xlsx` | 18-sheet workbook, frozen headers and autofilters. Written by hand from the OOXML spec — **no Excel, no modules, no internet required**. |
+
+Nothing is auto-opened; the paths are printed.
+
+### The AI capability section
+
+The headline feature. It reports the facts — GPUs, VRAM (and *where the number came from*, since
+`Win32_VideoController.AdapterRAM` is a 32-bit field that silently caps at 4 GB), compute capability,
+memory bandwidth, PCIe link width, CUDA driver **and** toolkit versions separately, installed
+frameworks, model runtimes and local model caches — and then computes what the machine can actually
+run:
+
+```
+required = weights + KV cache + graph activations + runtime overhead
+tok/s   ≈ memory bandwidth / model size × 0.55
 ```
 
-| Flag | Effect |
-|------|--------|
-| `--screen` / `--stdout` | print to terminal |
-| `--output <dir>` / `-o` | save into a directory |
-| `--home` | save into your home directory |
-| `--format <md\|txt\|html>` / `-f` | output format (default `md`) |
-| `--quick` / `--full` | skip the heaviest sections / everything (default) |
-| `--mask-net` | mask IPs/MACs/hostname (shareable report) |
-| `--no-wizard` | use defaults without prompting |
+Results are a **tri-state verdict** — *Fits* (≤ 90 % of usable), *Tight*, *Partial offload*,
+*Won't fit* — evaluated across a context-length slider from 2 K to 128 K, because KV cache is what
+people misjudge. Every number ships with its assumptions in a "How this was calculated" block.
 
-Runs without root (coverage degrades for things like DIMM details, SMART
-health, firewall rules, and the full process list). Works on most distros
-(Ubuntu/Debian primarily) and degrades gracefully when tools are missing.
-When piped, redirected, or run over SSH it never prompts — it just prints the
-Markdown report. When finished it offers to copy the report to your clipboard.
-
-### macOS — 🚧 planned
-
-```bash
-# coming: ./server-audit-macos.sh --output .
-```
-
-Will use macOS-native tools (`system_profiler`, `sw_vers`, `scutil`, `pmset`,
-`launchctl`, `dscl`, `networksetup`, Homebrew/MacPorts inventory) while keeping
-the same report layout and the same three security layers.
-
-### Windows — 🚧 planned
-
-```powershell
-# coming: .\server-audit.ps1 -Output .
-```
-
-Will use PowerShell + CIM/WMI (`Get-ComputerInfo`, `Get-CimInstance`,
-`Get-Service`, `Get-LocalUser`/`Get-LocalGroup`, `Get-NetIPConfiguration`,
-scheduled tasks, winget/Chocolatey inventory) and apply the same redaction and
-existence-only rules (never read DPAPI stores, credential vaults, `.pem`/`.pfx`,
-SSH keys, etc.).
-
-## What's in the report
-
-Hardware (CPU/RAM/GPU), OS & platform, storage and a filesystem map, network
-(interfaces, listening ports, firewall), users & groups, services & scheduled
-tasks, top processes, installed packages & language runtimes, containers &
-orchestration (Docker/Podman/Kubernetes), databases & AI/ML runtimes (detection
-only), developer tooling, security posture, boot/kernel, health counts, and an
-at-a-glance summary table.
+**Nothing is benchmarked.** No model is loaded and no work is run; `tok/s` figures are estimates
+derived from memory bandwidth and are labelled as such.
 
 ## Development
 
-See `CLAUDE.md` for the contributor rules (the non-negotiable secret-safety
-constraints, helper conventions, and how to add a new section via the
-`/add-audit-section` skill).
+See `CLAUDE.md` for contributor rules (the non-negotiable secret-safety constraints, helper
+conventions, and how to add a section via the `/add-audit-section` skill).
 
-- Lint (Bash, Linux/macOS): `shellcheck --severity=warning <script>.sh`
-- Lint (PowerShell, Windows): `Invoke-ScriptAnalyzer -Path server-audit.ps1 -Severity Warning,Error`
+| Doc | What it's for |
+|-----|---------------|
+| `CLAUDE.md` | Contributor rules and always-true constraints |
+| `PORTING.md` | Full build spec for the Linux/macOS collectors — the `profile.json` contract, AI math, verification gates |
+| `PROMPTS.md` | Copy-paste prompts for driving those builds |
+| `.claude/rules/security.md` | The three-layer secret-safety model |
+| `.claude/rules/report-structure.md` | Canonical section order + wizard/CLI behaviour |
+| `.claude/rules/{windows,linux,macos}.md` | Per-platform playbooks and recorded traps |
+
+- Lint (PowerShell): `Invoke-ScriptAnalyzer -Path machine-profile.ps1 -Severity Warning,Error`
+- Lint (Bash): `shellcheck --severity=warning <script>.sh`
 - The PostToolUse hook in `.claude/settings.json` lints both automatically on edit.
-- Per-platform contributor playbooks live in `.claude/rules/` (loaded automatically
-  by Claude Code); the secret-safety contract is `.claude/rules/security.md`.
-- Secret-safety red-team: plant decoy credential files and a secret env var,
-  run the script, then grep the output for those values — it must find nothing.
+- Per-platform playbooks live in `.claude/rules/`; the secret-safety contract is
+  `.claude/rules/security.md`.
+- **Secret-safety red-team (required after any change):** plant decoy credential files and export a
+  secret env var, run at `-Level deep`, then grep *every* artifact — `.md`, `.json`, `.html`, `.csv`
+  and `.xlsx` — for those values. It must find nothing but `***REDACTED***` and
+  `present, not read`.

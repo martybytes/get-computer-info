@@ -53,3 +53,13 @@ $RECYCLE.BIN/
 # Windows PowerShell variant (when added) — local module/build artifacts
 # ---------------------------------------------------------------------------
 *.ps1xml.bak
+
+# Generated machine-profile artifacts (all formats)
+*_context_*.json
+*_context_*.html
+*_context_*.xlsx
+*_context_*.csv
+*_context_*_csv/
+*_profile.md
+masked_context_*
+profile.json
