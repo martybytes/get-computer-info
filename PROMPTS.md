@@ -12,7 +12,7 @@ Kickoff prompt for that platform. Everything the assistant needs is already in t
 ## Before you start
 
 ```bash
-git clone git@github.com:martsamp77/get-computer-info.git
+git clone git@github.com:martybytes/get-computer-info.git
 cd get-computer-info
 claude
 ```
