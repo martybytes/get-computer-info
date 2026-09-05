@@ -11,7 +11,7 @@ Read-only diagnostic scripts that map a machine — OS, hardware, GPUs, **AI/com
 | Platform | Script | Runtime | Status |
 |----------|--------|---------|--------|
 | Windows | `machine-profile.ps1`       | PowerShell 5.1/7    | ✅ Available (reference implementation) |
-| Linux   | `machine-profile.sh`        | Bash 4+             | 🚧 To build — `server-audit.sh` is the legacy Markdown-only script |
+| Linux   | `machine-profile.sh`        | Bash 4+             | ✅ Available — verified on Ubuntu 22.04; `server-audit.sh` is the legacy Markdown-only script it supersedes |
 | macOS   | `machine-profile-macos.sh`  | Bash 3.2-safe / zsh | 🚧 To build |
 
 The Linux and macOS collectors are built **on the machines they target**, so they can be verified

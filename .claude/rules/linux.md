@@ -7,9 +7,10 @@ paths:
 
 # Linux playbook — `machine-profile.sh`
 
-**Status: to build.** `server-audit.sh` is the legacy script — it works but predates the
-`profile.json` contract and emits Markdown only. The Linux collector is a refactor of it onto the
-shared model.
+**Status: available.** Verified on Ubuntu 22.04 (dual-GPU workstation, real production traffic).
+`server-audit.sh` is the legacy script — it works but predates the `profile.json` contract and
+emits Markdown only; `machine-profile.sh` supersedes it with the full JSON contract and all six
+render formats.
 
 **First read** `.claude/rules/security.md`, `.claude/rules/report-structure.md`, and
 **`PORTING.md`** in the repo root — that is the full build spec, including the exact `profile.json`
@@ -114,3 +115,63 @@ PostToolUse hook passes it too.
 Then run every gate in **`PORTING.md` §10**: root and non-root, each `--level`, `--sections`/`--skip`,
 `--mask-net`, `--compare`, `--screen`, piped (must not prompt), XLSX opens with no repair prompt,
 HTML from `file://`, and the **secret-safety red-team against every artifact including the `.xlsx`**.
+
+## Traps found the hard way (bash port)
+
+- **JSON assembly is `jq`-based**, one fragment per collector merged at the end. `jq` 1.6+ (Ubuntu
+  22.04 ships it) is required — everything else degrades gracefully, but `jq` itself is load-bearing
+  infrastructure, not a probe, so there is no fallback path for it.
+- **`--argjson`/`awk -v` from a shell variable can blow `ARG_MAX`.** A full `--level deep` package
+  inventory or a busy box's listening-port table can run to hundreds of KB; passing that as a
+  command-line argument (`jq --argjson x "$huge"`, `awk -v x="$huge"`) hits "Argument list too
+  long" past a few hundred KB depending on environment size. Feed large blobs through **stdin**
+  (`jq '...' <<<"$huge"`) or a **temp file + `--slurpfile`** instead — never `--argjson` from a
+  variable that could be large. The full-profile merge and the HTML/XLSX renderers all go through
+  files/stdin for exactly this reason.
+- **jq's `gsub` replacement filter only exposes NAMED captures.** `.captures[N]` works from a
+  top-level `match`, but inside `gsub(regex; replacement)` the replacement's `.` only carries named
+  groups (`(?<name>...)`) as top-level fields — unnamed positional captures are silently `null`.
+  Every capture the redaction filter needs to reference back is a named group.
+- **A literal apostrophe cannot go inside a bash single-quoted string**, and jq's Oniguruma regexes
+  routinely need one (matching both `"` and `'` around a config value). Define that jq program via
+  a quoted heredoc (`<<'JQEOF' ... JQEOF`) instead of `'...'` — heredocs don't need the apostrophe
+  escaped at all, whereas a single-quoted string needs the `'"'"'` break-out dance.
+- **`nvidia-smi` prints its own NVML init errors (e.g. "Driver/library version mismatch" after a
+  driver update) to *stdout*, not stderr, and exits non-zero.** Gate on the exit code, never on
+  "is stdout non-empty" — the error text will otherwise be parsed as if it were real CSV data.
+  Confirmed live on this build machine (driver 580.159 vs. NVML 580.173): `nvidia-smi` fails
+  entirely, and the collector must fall back to `lspci` + `gpu-catalog.json` for name/bus-id, and to
+  `modinfo nvidia` for driver version.
+  Every model isn't in `gpu-catalog.json` either (e.g. professional/workstation cards like the RTX
+  A4000) — the fallback-to-`unknown` + note path is a real, reachable code path, not just a
+  theoretical one.
+- **`systemd-detect-virt` exits non-zero on bare metal** (while still printing `none` on stdout), so
+  its exit status can't gate a `|| echo none` fallback — that doubles the output to `none\nnone`.
+  Only the (possibly empty) stdout is trustworthy here.
+- **`dmidecode -t memory`'s `Speed:` line and `Configured Memory Speed:` line both contain the
+  substring `Speed: `** — an unanchored `awk` match on `/Speed: /` picks up both, and the second
+  overwrites the first. Anchor to line start (`/^[ \t]*Speed: /`) to get only the DIMM's rated speed.
+- **Sensitive-path classification must not depend on file existence.** A path like
+  `~/.ssh/id_rsa` is a sensitive *pattern* whether or not the file is actually there; if
+  `is_sensitive_path` is only consulted inside an `if [ -e "$path" ]` branch, a non-existent
+  sensitive path silently reports `sensitive: false`, which is the wrong answer for anything
+  auditing "did the denylist actually cover this."
+- **`--sections`/`--skip` need a corresponding note in the render layer, not just in the
+  collector.** A skipped section's collector correctly returns an empty/default shape, but if the
+  renderer's generic "none found" text (e.g. "no display-class PCI devices found") isn't
+  distinguished from "genuinely absent," a reader can't tell "you excluded this" from "this
+  machine doesn't have one" — actively misleading for a report whose whole point is accurate
+  machine context. Render a skip note above the section body, driven directly by the same
+  `want_section` check the collector used (the renderer runs in the same shell as the collectors,
+  so it's just a function call, not something that needs threading through the JSON).
+- **`--level summary` must be a real early return in the renderer**, not just a narrower
+  collection. Narrowing what's collected (via `want_section`) without also short-circuiting
+  `render_markdown` to Summary+AI+Coverage produces a "summary" that's still 250+ lines because
+  every section heading and its (mostly empty) body still print.
+- **Word-boundary your kernel-log substring greps.** A bare `grep -i oom` also matches "room",
+  "zoom", "bloom" in unrelated log lines; use `grep -Ei '\boom\b'`.
+- **`ss -tulpnH`'s `users:(("name",pid=NNN,...))` field needs its own regex extraction** — there's
+  no JSON mode for `ss` (unlike `ip -j`/`lsblk -J`/`findmnt -J`). An `awk` `match()` on
+  `users:\(\("[^"]+",pid=[0-9]+` plus two follow-up `match()` calls for the quoted name and the
+  `pid=` number is more reliable than trying to split on delimiters, since the field's own contents
+  contain commas and parens.

@@ -14,7 +14,7 @@ using credentials.
 | Platform | Script | Runtime | Status |
 |----------|--------|---------|--------|
 | Windows  | `machine-profile.ps1` | PowerShell 5.1 / 7+ | ✅ **Available** — verified on Windows 11 |
-| Linux    | `machine-profile.sh`  | Bash 4+             | 🚧 To build — `server-audit.sh` is the legacy Markdown-only script |
+| Linux    | `machine-profile.sh`  | Bash 4+             | ✅ **Available** — verified on Ubuntu 22.04 (dual-GPU workstation) |
 | macOS    | `machine-profile-macos.sh` | Bash 3.2-safe  | 🚧 To build |
 
 > The Windows collector is the reference implementation. The Linux and macOS collectors are built on
@@ -107,11 +107,53 @@ machine.
 Runs elevated or not. Without elevation, BitLocker status, Windows optional features and TPM detail
 are unavailable — the report says so in its **Coverage** section rather than silently omitting them.
 
-### Linux — 🚧 to build
+### Linux
 
-`machine-profile.sh` will mirror the Windows collector using `lscpu`, `dmidecode`, `lsblk -J`,
-`ip -j`, `ss -tulpn`, `systemctl --output=json`, the native package manager, `nvidia-smi`/`rocm-smi`,
-and `journalctl` (counts only).
+```bash
+chmod +x machine-profile.sh
+./machine-profile.sh                                   # interactive wizard
+sudo ./machine-profile.sh --level deep --output .       # everything, every format
+./machine-profile.sh --help
+```
+
+Run with no flags on a terminal and a short **wizard** asks for detail level, destination, formats,
+and whether to mask network identifiers. Piped, redirected, cron, or `--no-wizard` runs never
+prompt — they just print Markdown to stdout.
+
+```bash
+./machine-profile.sh --level standard --output . --format all
+./machine-profile.sh --level summary --screen           # one-pager to the terminal
+./machine-profile.sh --sections gpu,ai --screen          # only what you need
+./machine-profile.sh --skip software,processes --screen
+./machine-profile.sh --mask-net --output .                # shareable: mask IPs/MACs/hostname
+./machine-profile.sh --compare ./lambda-dual_context_20260801.json --output .
+```
+
+| Flag | Effect |
+|------|--------|
+| `--level summary\|standard\|deep` | detail preset (default `standard`) |
+| `--sections a,b` | collect only these sections |
+| `--skip a,b` | collect everything except these |
+| `--format md\|txt\|json\|html\|csv\|xlsx\|all` | default `all` when saving, `md` to screen |
+| `--output <dir>` / `--to-home` / `--screen` | destination |
+| `--mask-net` | mask IPs/MACs/hostname (shareable report) |
+| `--compare <old.json>` | also report what changed since that profile |
+| `--no-wizard` | use defaults without prompting |
+| `--help` | full usage |
+
+Section names: `system, hardware, gpu, ai, storage, network, accounts, services, processes,
+software, containers, web, databases, devtools, security, boot, health, environment`.
+
+**Detail levels.** `summary` is a genuine ~1-page digest (Summary table + AI headline + Coverage
+only). `standard` covers every section at sensible depth. `deep` adds the full installed-package
+inventory, pending updates, and a larger process-table window.
+
+Runs elevated or not. Without root, `dmidecode` (hardware serials, memory slot population),
+`smartctl` (SMART health), `sshd -T` (SSH server flags) and `aa-status`/AppArmor state are
+unavailable — the report says so in its **Coverage** section rather than silently omitting them.
+
+Requires `jq` (JSON assembly and the redaction/AI-sizing math) and `zip`/`python3` for the XLSX
+format; everything else degrades gracefully with a note if a given probe tool is missing.
 
 The legacy `server-audit.sh` still runs and still produces a useful Markdown report — it just
 predates the `profile.json` contract, so it has no JSON, CSV, Excel or HTML output:
