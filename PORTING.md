@@ -418,6 +418,7 @@ If your port says a 70B model fits on a 12 GB card, the bug is in VRAM detection
 ./machine-profile.sh --sections gpu,ai
 ./machine-profile.sh --skip software,processes
 ./machine-profile.sh --mask-net --output .
+./machine-profile.sh --share-ai --output .
 ./machine-profile.sh --compare ./host_context_20260801.json --output .
 ./machine-profile.sh --no-wizard
 ./machine-profile.sh --help
@@ -433,7 +434,21 @@ no prompt. Read wizard input from **`/dev/tty`, not stdin**, or `curl | bash` de
 User-facing progress goes to **stderr**, so `--screen` keeps stdout clean for piping.
 
 Generate the whole report to a temp buffer, then mask + format + route to the destination. This
-avoids partial-write races and makes `--mask-net` a single transformation.
+avoids partial-write races and makes `--mask-net`/`--share-ai` a single transformation.
+
+**`--share-ai`** is a *selective* alternative to `--mask-net`, for handing the report to an AI
+assistant rather than publishing it: keep hostnames, private/LAN IPs (RFC1918, loopback,
+link-local, and CGNAT `100.64.0.0/10`), OS/software versions, and general topology; redact public
+IPs, MAC addresses, and domain suffixes (`[REDACTED_PUBLIC_IP]`, `[REDACTED_MAC_ADDRESS]`,
+`[REDACTED_DOMAIN]`). Implement it as a filter over the **assembled profile object** (jq, walking
+known address-bearing fields: `network.*`, `security.externally_bound`, `identity.fqdn`/`domain`) —
+**not** a blind text-regex pass over the rendered report. A regex can't tell a public IP from a
+same-shaped software version number (e.g. `7.6.5.0`) or a version-string decoy, and it also can't
+reach CSV/XLSX, which render from the raw profile object rather than the rendered text. Output
+filename is `<hostname>_ai_share_<timestamp>.<ext>` (hostname kept, unlike `--mask-net`). Mutually
+exclusive with `--mask-net`. See `machine-profile.ps1`'s `Invoke-AiShareRedactProfile` /
+`Protect-AiShareIp` for the reference implementation and `.claude/rules/report-structure.md` for the
+exact rules.
 
 ---
 
@@ -474,6 +489,11 @@ not something to work around.
 4. **`--screen` and piped** (`./machine-profile.sh | head`) — must not prompt, must not hang.
 5. **`--mask-net`** — output filename is `masked_context_*` with no hostname; grep the artifacts for
    your hostname, IPv4 and MAC. Zero hits.
+5b. **`--share-ai`** — output filename is `<hostname>_ai_share_*` (hostname kept). Grep the artifacts
+   for your public IP and MAC address: zero hits, replaced with `[REDACTED_PUBLIC_IP]` /
+   `[REDACTED_MAC_ADDRESS]`. Then confirm the opposite: your hostname, private/LAN IPs, and a
+   software version string (e.g. from the applications list) are all still present, unredacted, in
+   every format including CSV/XLSX.
 6. **`--compare`** — run twice with a deliberate change between (install a package, mount a share);
    confirm the diff catches it.
 7. **JSON contract** — diff your top-level and per-section key sets against §3. **Missing key = bug.**

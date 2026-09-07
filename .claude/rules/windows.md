@@ -50,7 +50,9 @@ Collectors only fill the profile; renderers only read it.
 `Test-HasCommand`, `Test-IsElevated`, `Invoke-Probe` (guarded probe + auto note), `Invoke-BoundedExe`
 (external command with timeout), `Protect-Text` / `Protect-Structure` (layer 2), `Test-SensitivePath`
 / `Get-PathPresence` / `Get-SafeContent` / `Get-SafeChildName` (layer 1), `Get-ServiceDetection`
-(layer 3), `Add-CollectionNote`, `Format-ByteSize`, `Test-WantSection`, `Test-IsDeep`.
+(layer 3), `Add-CollectionNote`, `Format-ByteSize`, `Test-WantSection`, `Test-IsDeep`,
+`Invoke-AiShareRedactProfile` / `Protect-AiShareIp` (the `-ShareAI` field-aware redactor — see
+`report-structure.md`).
 
 **`Add-CollectionNote` is the graceful-degradation channel.** Anything unavailable must produce a
 note, which surfaces in the report's *Coverage* section. A reader must be able to tell *absent* from

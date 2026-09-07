@@ -27,15 +27,17 @@ Every platform script behaves the same way at the CLI:
 
 - **No flags on an interactive terminal → wizard.** Prompt for: destination
   (screen / current dir / home / custom path), format (`md` default / `txt` /
-  `html`), scope (full default / quick), and "mask network identifiers?" — then a
-  confirm step, and an offer to copy to the clipboard when done.
+  `html`), scope (full default / quick), and a sharing-mode choice — none /
+  `--mask-net` / `--share-ai` — then a confirm step, and an offer to copy to the
+  clipboard when done.
 - **Non-interactive → never block.** When stdin/stdout is not a TTY (pipe, cron,
   `ssh host 'bash -s'`, `curl | bash`) or `--no-wizard` is given, fall back to the
   defaults (print Markdown to stdout) without prompting. Read wizard input from
   the controlling terminal, not stdin.
 - **Scriptable flags bypass the wizard:** `--screen`, `--output <dir>`, `--home`,
-  `--format <md|txt|html>`, `--quick`/`--full`, `--mask-net`, `--no-wizard`
-  (PowerShell uses the `-Param` equivalents).
+  `--format <md|txt|html>`, `--quick`/`--full`, `--mask-net`, `--share-ai`,
+  `--no-wizard` (PowerShell uses the `-Param` equivalents). `--mask-net` and
+  `--share-ai` are mutually exclusive.
 - **Formats:** `md` = the report as-is; `txt` = Markdown stripped to plain text;
   `html` = via pandoc if present, else a minimal escaped wrapper.
 - **Quick scope** skips only the heaviest sections (full installed-package list,
@@ -43,6 +45,23 @@ Every platform script behaves the same way at the CLI:
 - **Mask-net** masks IPs/MACs/hostname for a shareable report and names the file
   `masked_context_<timestamp>.<ext>` (no hostname). It is *additive* — it never
   replaces the core secret redaction.
+- **Share-ai** (`--share-ai` / `-ShareAI`) is a *selective* alternative to
+  mask-net, meant for handing the report to an AI assistant rather than
+  publishing it: it keeps hostnames, private/LAN IPs (RFC1918, loopback,
+  link-local, and CGNAT `100.64.0.0/10` for Tailscale-style mesh networks),
+  OS/software versions, disk/partition/filesystem/mount info, and Docker/Compose
+  names, structure and ports — but redacts public IPs, MAC addresses, and domain
+  suffixes (keeping the short hostname) with placeholders like
+  `[REDACTED_PUBLIC_IP]`, `[REDACTED_MAC_ADDRESS]`, `[REDACTED_DOMAIN]`. It is
+  applied to the **structured profile itself**, not a blind text-regex pass —
+  a regex can't tell a public IP from a same-shaped software version number
+  (e.g. `7.6.5.0`), so it only touches fields already known to hold an address
+  (`network.*`, `security.externally_bound`), leaving everything else (including
+  versions/serials, the latter already redacted by the core layer) untouched.
+  This also means every rendered format (md/json/html/csv/xlsx) gets the same
+  redaction, since they all render from that one structure. Files are named
+  `<hostname>_ai_share_<timestamp>.<ext>` (hostname is kept, unlike mask-net).
+  Mutually exclusive with `--mask-net`.
 - Implementation note: generate the whole report to a temp buffer/file, then apply
   masking + format and route to the destination (avoids partial-write races).
 

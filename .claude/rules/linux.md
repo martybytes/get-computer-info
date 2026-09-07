@@ -39,6 +39,8 @@ three security layers; translate the probes to native Linux tooling.
 - `exists_note <path>` — `present, not read (sensitive)` / `not present`.
 - `is_sensitive_path <path>` — Layer-1 denylist predicate (add new globs here).
 - `redact` — Layer-2 secret filter (stdin).
+- `ai_share_redact_profile` — the `--share-ai` field-aware redactor (stdin/stdout profile JSON,
+  jq-based via `MP_AI_SHARE_JQ`) — see `report-structure.md`.
 - `detect_service "Display" <procname> <port>` — credential-free detection.
 - `have <cmd>` — `command -v` guard. **Guard every external tool.**
 - `to <secs> <cmd…>` — bounded run; wrap anything hangy (network, `find`, `smartctl`, `docker`).

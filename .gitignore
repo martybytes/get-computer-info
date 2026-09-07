@@ -8,6 +8,8 @@
 *_audit_*.txt
 *_summary_*.txt
 *_audit_*.md
+*_ai_share_*.md
+*_ai_share_*.txt
 reports/
 output/
 
@@ -60,6 +62,11 @@ $RECYCLE.BIN/
 *_context_*.xlsx
 *_context_*.csv
 *_context_*_csv/
+*_ai_share_*.json
+*_ai_share_*.html
+*_ai_share_*.xlsx
+*_ai_share_*.csv
+*_ai_share_*_csv/
 *_profile.md
 masked_context_*
 profile.json

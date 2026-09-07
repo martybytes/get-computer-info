@@ -23,6 +23,11 @@
 #   --to-home                         write report(s) into $HOME
 #   --screen                          print Markdown to stdout
 #   --mask-net                        mask IPs/MACs/hostname (shareable report)
+#   --share-ai                        selective redaction for handing to an AI
+#                                      assistant - keeps hostnames, LAN IPs and
+#                                      hardware/software context; redacts public
+#                                      IPs, MAC addresses, and anything that could
+#                                      identify or reach this machine externally
 #   --compare <old-profile.json>      diff against a prior run
 #   --no-wizard                       skip wizard, use defaults, never prompt
 #   --help | -h                       show this help
@@ -64,6 +69,7 @@ FORMATS=""                      # comma list, resolved later
 DEST=""                          # dir | home | screen (empty until decided)
 DEST_PATH=""
 MASK_NET=""
+SHARE_AI=""
 COMPARE_PATH=""
 NO_WIZARD=""
 EXPLICIT=""                      # non-empty if any scriptable flag was given
@@ -257,6 +263,80 @@ protect_structure() { # reads profile JSON on stdin, writes redacted JSON on std
 }
 
 # ---------------------------------------------------------------------------
+# "Share with AI Agent" redaction (--share-ai) - additive, never a substitute
+# for protect_structure above. Selective, unlike --mask-net: keeps hostnames
+# and private/LAN addresses so the report stays useful for AI troubleshooting
+# and planning, but strips anything that could identify or reach this machine
+# from outside the LAN (public IPs, MAC addresses, domain suffixes).
+#
+# Applied to the assembled PROFILE_JSON itself - not a blind text-regex pass
+# like mask_net() below. A regex can't tell a public IP from a same-shaped
+# software version number (e.g. "7.6.5.0"), so this only touches fields
+# already known to hold an address (network.*, security.externally_bound),
+# leaving versions, build numbers, etc. untouched. It also means every
+# rendered format picks up the same redaction, since they all read from this
+# one JSON object.
+# ---------------------------------------------------------------------------
+MP_AI_SHARE_JQ=$(cat <<'JQEOF'
+def redact_addr:
+  if . == null then .
+  else
+    (split("/")) as $parts
+    | ($parts[0]) as $ip
+    | (if ($parts | length) > 1 then "/" + $parts[1] else "" end) as $suffix
+    | (
+        if ($ip | test("^(\\d{1,3}\\.){3}\\d{1,3}$")) then
+          ($ip | split(".") | map(tonumber)) as $o
+          | (
+              if ($o[0] == 0) or ($o[0] == 10) or ($o[0] == 127)
+                 or ($o[0] == 100 and $o[1] >= 64 and $o[1] <= 127)
+                 or ($o[0] == 192 and $o[1] == 168)
+                 or ($o[0] == 169 and $o[1] == 254)
+                 or ($o[0] == 172 and $o[1] >= 16 and $o[1] <= 31)
+              then .
+              else "[REDACTED_PUBLIC_IP]" + $suffix
+              end
+            )
+        elif ($ip | contains(":")) then
+          ($ip | ascii_downcase) as $l
+          | (
+              if $l == "::" or $l == "::1"
+                 or ($l | test("^fe[89ab][0-9a-f]:"))
+                 or ($l | test("^f[cd][0-9a-f]{2}:"))
+              then .
+              else "[REDACTED_PUBLIC_IP]" + $suffix
+              end
+            )
+        else . end
+      )
+  end;
+.network.interfaces = [ .network.interfaces[]?
+    | .mac = (if .mac == null then null else "[REDACTED_MAC_ADDRESS]" end)
+    | .addresses = [ (.addresses // [])[] | .address = (.address | redact_addr) ]
+  ]
+  | .network.listening = [ .network.listening[]? | .local_address = (.local_address | redact_addr) ]
+  | .network.dns = [ .network.dns[]? | .address = (.address | redact_addr) ]
+  | .network.routes = [ .network.routes[]? | .destination = (.destination | redact_addr) | .gateway = (.gateway | redact_addr) ]
+  | .security.externally_bound = [ .security.externally_bound[]? | .address = (.address | redact_addr) ]
+  | .identity.fqdn = (
+      (.identity.hostname) as $host
+      | (.identity.fqdn) as $fqdn
+      | if $host != null and $fqdn != null and ($fqdn | length) > ($host | length)
+           and ($fqdn | ascii_downcase | startswith(($host | ascii_downcase) + "."))
+        then $host + ".[REDACTED_DOMAIN]"
+        else $fqdn
+        end
+    )
+  | .identity.domain = (if .identity.domain != null and .identity.domain != "" then "[REDACTED_DOMAIN]" else .identity.domain end)
+JQEOF
+)
+readonly MP_AI_SHARE_JQ
+
+ai_share_redact_profile() { # reads profile JSON on stdin, writes redacted JSON on stdout
+    jq "$MP_AI_SHARE_JQ"
+}
+
+# ---------------------------------------------------------------------------
 # Layer 3 — credential-free service detection (port + process only, no
 # connect/auth/query). Populated by network/processes collectors below.
 # ---------------------------------------------------------------------------
@@ -352,6 +432,7 @@ while [ $# -gt 0 ]; do
         --to-home)   DEST="home";   EXPLICIT=1; shift ;;
         --screen)    DEST="screen"; EXPLICIT=1; shift ;;
         --mask-net)  MASK_NET=1;    EXPLICIT=1; shift ;;
+        --share-ai)  SHARE_AI=1;    EXPLICIT=1; shift ;;
         --compare)
             COMPARE_PATH="${2:-}"; EXPLICIT=1
             [ -z "$COMPARE_PATH" ] && { echo "Error: --compare needs a path to a prior profile.json" >&2; exit 1; }
@@ -361,6 +442,11 @@ while [ $# -gt 0 ]; do
         *) echo "Unknown option: $1 (try --help)" >&2; exit 1 ;;
     esac
 done
+
+if [ -n "$MASK_NET" ] && [ -n "$SHARE_AI" ]; then
+    echo "Error: --mask-net and --share-ai are mutually exclusive - pick one sharing mode." >&2
+    exit 1
+fi
 
 if [ -n "$FORMATS" ]; then
     for f in ${FORMATS//,/ }; do
@@ -1737,10 +1823,11 @@ build_tool_json() {
     local elapsed=$(( $(date +%s) - MP_STARTED_EPOCH ))
     local elevated="false"; is_root && elevated="true"
     local masked="false"; [ -n "$MASK_NET" ] && masked="true"
+    local share_ai="false"; [ -n "$SHARE_AI" ] && share_ai="true"
     TOOL_JSON=$(jq -n --arg name "machine-profile.sh" --arg version "$MP_VERSION" --arg platform "linux" \
-        --arg level "$LEVEL" --argjson elevated "$elevated" --argjson masked "$masked" \
+        --arg level "$LEVEL" --argjson elevated "$elevated" --argjson masked "$masked" --argjson share_ai "$share_ai" \
         --arg generated_at "$MP_GENERATED_AT" --argjson duration_seconds "$elapsed" --arg bash "${BASH_VERSION:-unknown}" \
-        '{name:$name, version:$version, platform:$platform, level:$level, elevated:$elevated, masked:$masked,
+        '{name:$name, version:$version, platform:$platform, level:$level, elevated:$elevated, masked:$masked, share_ai:$share_ai,
           generated_at:$generated_at, duration_seconds:$duration_seconds, bash:$bash}')
 }
 
@@ -2338,11 +2425,12 @@ invoke_wizard() {
         FORMATS="md"
     fi
 
-    printf '\nWill you share this outside your organisation? Mask IPs/MACs/hostname? [y/N] ' >&2
+    printf '\nShare this report?\n  1) No - keep for yourself (default)\n  2) Mask IPs/MACs/hostname entirely (sharing outside your organisation)\n  3) Share with AI Agent - keep hostnames, LAN IPs and hardware/software\n     context; redact public IPs, MAC addresses, and anything that could\n     identify or reach this machine externally\nChoice [1]: ' >&2
     local m; read -r m < /dev/tty
-    [[ "$m" =~ ^[Yy] ]] && MASK_NET=1
+    case "$m" in 2) MASK_NET=1 ;; 3) SHARE_AI=1 ;; esac
 
-    printf '\nLevel=%s, destination=%s%s, format=%s, mask-net=%s\nProceed? [Y/n] ' "$LEVEL" "$DEST" "${DEST_PATH:+ ($DEST_PATH)}" "$FORMATS" "${MASK_NET:-no}" >&2
+    local share_label="none"; [ -n "$MASK_NET" ] && share_label="masked"; [ -n "$SHARE_AI" ] && share_label="share-ai"
+    printf '\nLevel=%s, destination=%s%s, format=%s, sharing=%s\nProceed? [Y/n] ' "$LEVEL" "$DEST" "${DEST_PATH:+ ($DEST_PATH)}" "$FORMATS" "$share_label" >&2
     local go; read -r go < /dev/tty
     [[ "$go" =~ ^[Nn] ]] && exit 0
 }
@@ -2392,6 +2480,12 @@ main() {
     # profile - every renderer below reads only this already-redacted JSON.
     PROFILE_JSON=$(protect_structure <<<"$PROFILE_JSON")
 
+    # Share with AI Agent: field-aware, applied to the JSON itself so every
+    # rendered format (md/txt/json/html/csv/xlsx) picks it up the same way.
+    if [ -n "$SHARE_AI" ]; then
+        PROFILE_JSON=$(ai_share_redact_profile <<<"$PROFILE_JSON")
+    fi
+
     if [ -n "$COMPARE_PATH" ]; then
         local changes; changes=$(render_compare "$COMPARE_PATH" "$PROFILE_JSON")
         PROFILE_JSON=$(jq --argjson changes "$changes" '. + {changes:$changes}' <<<"$PROFILE_JSON")
@@ -2399,7 +2493,10 @@ main() {
 
     local hostname; hostname=$(jq -r '.identity.hostname' <<<"$PROFILE_JSON")
     local basename_stem
-    if [ -n "$MASK_NET" ]; then basename_stem="masked_context_${MP_STAMP}"; else basename_stem="${hostname}_context_${MP_STAMP}"; fi
+    if [ -n "$MASK_NET" ]; then basename_stem="masked_context_${MP_STAMP}"
+    elif [ -n "$SHARE_AI" ]; then basename_stem="${hostname}_ai_share_${MP_STAMP}"
+    else basename_stem="${hostname}_context_${MP_STAMP}"
+    fi
 
     local md_text json_text short_text
     md_text=$(render_markdown "$PROFILE_JSON")
@@ -2455,6 +2552,11 @@ main() {
     log "Wrote to $outdir:"
     local w; for w in "${written[@]}"; do log "  - $w"; done
     log ""
+    if [ -n "$SHARE_AI" ]; then
+        log "Share with AI Agent mode: hostnames, LAN IPs and hardware/software context are kept."
+        log "Public IPs, MAC addresses and domain suffixes are redacted - still review before pasting"
+        log "into a public or shared chat."
+    fi
     log "$(jq '.notes | length' <<<"$PROFILE_JSON") coverage note(s). AI verdict: $(jq -r '.ai.capability.verdict' <<<"$PROFILE_JSON")"
 
     if [ "$interactive" = "true" ] && [ -z "$EXPLICIT" ]; then

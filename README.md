@@ -58,7 +58,25 @@ neutralised against formula injection (`=`, `+`, `-`, `@` prefixes).
 
 > ⚠️ The report still contains hostnames, IP/MAC addresses, and a full software inventory.
 > **Treat the output as sensitive — do not commit it to a public repository.** Generated reports are
-> gitignored by default. Use `-MaskNet` for a shareable copy.
+> gitignored by default. Use `-MaskNet` for a shareable copy, or `-ShareAI` when handing the report
+> to an AI assistant — see [Sharing modes](#sharing-modes) below.
+
+## Sharing modes
+
+Three ways to produce a report, chosen with a flag or in the wizard:
+
+| Mode | Flag | Keeps | Redacts |
+|------|------|-------|---------|
+| Default (unmasked) | *(none)* | Everything, including hostname, all IPs and MACs | Only secrets/tokens/serials (always-on, all modes) |
+| Masked | `-MaskNet` / `--mask-net` | Everything except network identifiers | Hostname, **all** IPs, **all** MACs — for sharing outside your org |
+| **Share with AI Agent** | `-ShareAI` / `--share-ai` | Hostname, private/LAN IPs (RFC1918, loopback, link-local, Tailscale-style CGNAT), OS/software versions, disk/partition/mount info, Docker/Compose names and ports, general topology | **Public** IPs, MAC addresses, domain suffixes (keeps the short hostname), stray email addresses |
+
+`-ShareAI`/`--share-ai` is a **selective** redaction, unlike `-MaskNet`: it's designed so the report
+stays genuinely useful for an AI assistant troubleshooting or planning against this machine, while
+stripping anything that could identify or reach it from outside your LAN. It's applied to the
+structured profile itself (not a blind text scan), so it can't mistake a software version number
+(e.g. `7.6.5.0`) for an IP address, and every output format (Markdown/JSON/HTML/CSV/Excel) gets the
+same redaction consistently. `-MaskNet` and `-ShareAI` are mutually exclusive.
 
 ## Usage
 
@@ -71,8 +89,8 @@ neutralised against formula injection (`=`, `+`, `-`, `@` prefixes).
 ```
 
 Run with no parameters on a terminal and a short **wizard** asks for detail level, destination,
-formats, and whether to mask network identifiers. Piped, redirected, scheduled or `-NoWizard` runs
-never prompt — they just print Markdown to stdout.
+formats, and which [sharing mode](#sharing-modes) to use. Piped, redirected, scheduled or
+`-NoWizard` runs never prompt — they just print Markdown to stdout.
 
 ```powershell
 .\machine-profile.ps1 -Level standard -Output . -Format all
@@ -80,6 +98,7 @@ never prompt — they just print Markdown to stdout.
 .\machine-profile.ps1 -Sections gpu,ai                    # only what you need
 .\machine-profile.ps1 -Skip software,processes
 .\machine-profile.ps1 -MaskNet -Output .                  # shareable: mask IPs/MACs/hostname
+.\machine-profile.ps1 -ShareAI -Output .                  # for an AI assistant: keep LAN IPs/hostname/versions
 .\machine-profile.ps1 -Compare .\ORION_context_20260801.json -Output .
 ```
 
@@ -91,6 +110,7 @@ never prompt — they just print Markdown to stdout.
 | `-Format md\|txt\|csv\|html\|json\|xlsx\|all` | default `all` when saving, `md` to screen |
 | `-Output <dir>` / `-ToHome` / `-Screen` | destination |
 | `-MaskNet` | mask IPs/MACs/hostname (shareable report) |
+| `-ShareAI` | selective redaction for an AI assistant (see [Sharing modes](#sharing-modes)) |
 | `-Compare <old.json>` | also report what changed since that profile |
 | `-NoWizard` | use defaults without prompting |
 | `-Help` | full usage |
@@ -117,8 +137,8 @@ sudo ./machine-profile.sh --level deep --output .       # everything, every form
 ```
 
 Run with no flags on a terminal and a short **wizard** asks for detail level, destination, formats,
-and whether to mask network identifiers. Piped, redirected, cron, or `--no-wizard` runs never
-prompt — they just print Markdown to stdout.
+and which [sharing mode](#sharing-modes) to use. Piped, redirected, cron, or `--no-wizard` runs
+never prompt — they just print Markdown to stdout.
 
 ```bash
 ./machine-profile.sh --level standard --output . --format all
@@ -126,6 +146,7 @@ prompt — they just print Markdown to stdout.
 ./machine-profile.sh --sections gpu,ai --screen          # only what you need
 ./machine-profile.sh --skip software,processes --screen
 ./machine-profile.sh --mask-net --output .                # shareable: mask IPs/MACs/hostname
+./machine-profile.sh --share-ai --output .                # for an AI assistant: keep LAN IPs/hostname/versions
 ./machine-profile.sh --compare ./lambda-dual_context_20260801.json --output .
 ```
 
@@ -137,6 +158,7 @@ prompt — they just print Markdown to stdout.
 | `--format md\|txt\|json\|html\|csv\|xlsx\|all` | default `all` when saving, `md` to screen |
 | `--output <dir>` / `--to-home` / `--screen` | destination |
 | `--mask-net` | mask IPs/MACs/hostname (shareable report) |
+| `--share-ai` | selective redaction for an AI assistant (see [Sharing modes](#sharing-modes)) |
 | `--compare <old.json>` | also report what changed since that profile |
 | `--no-wizard` | use defaults without prompting |
 | `--help` | full usage |

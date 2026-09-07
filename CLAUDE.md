@@ -53,7 +53,7 @@ platforms produce five formats without triplicating logic.
 - 🚫 **Never enumerate `Win32_Product`** on Windows — it triggers an MSI self-repair for every installed product. Use the Uninstall registry keys.
 - **Read-only.** Safe on production — no writes/installs/restarts/state changes (sole exception: writing the report file).
 - **Degrade gracefully.** Guard every external tool; a missing tool prints a note, never aborts the run.
-- **Keep network identifiers.** IPs, MACs, hostname are intentionally included for context (the report is sensitive — don't publish it; generated `*_context_*.md` are gitignored). A `--mask-net` mode / wizard option masks them for a shareable report.
+- **Keep network identifiers.** IPs, MACs, hostname are intentionally included for context (the report is sensitive — don't publish it; generated `*_context_*.md` are gitignored). A `--mask-net` mode / wizard option masks them all for a shareable report; a `--share-ai` mode is a selective alternative for handing the report to an AI assistant — it keeps hostnames, private/LAN IPs, versions and general topology, but redacts public IPs, MAC addresses and domain suffixes. See `.claude/rules/report-structure.md` for the exact rules.
 - **Interactive wizard, non-blocking.** With no flags on a TTY, the script runs a wizard (destination/format/scope/mask/clipboard); piped/cron/SSH runs and `--no-wizard` must fall back to defaults without ever blocking on a prompt. Details in `report-structure.md`.
 
 ## Linting

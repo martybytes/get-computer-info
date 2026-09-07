@@ -23,6 +23,11 @@
      -ToHome                          save into your user profile folder
      -Screen                          print the report to the terminal
      -MaskNet                         mask IPs/MACs/hostname (shareable report)
+     -ShareAI                         selective redaction for handing to an AI
+                                       assistant - keeps hostnames, LAN IPs and
+                                       hardware/software context; redacts public
+                                       IPs, MAC addresses, and anything that could
+                                       identify or reach this machine externally
      -Compare <old-profile.json>      also report what changed since that profile
      -NoWizard                        use defaults without prompting
 
@@ -31,7 +36,8 @@
                   health, environment
 
    Saved files are named <hostname>_context_<timestamp>.<ext>, or
-   masked_context_<timestamp>.<ext> when -MaskNet is used.
+   masked_context_<timestamp>.<ext> when -MaskNet is used, or
+   <hostname>_ai_share_<timestamp>.<ext> when -ShareAI is used.
 
  SECURITY GUARANTEES (defense in depth - never leak secrets):
    1. Sensitive paths (.ssh, .env, .aws, credential stores, DPAPI keys, SAM/
@@ -73,6 +79,7 @@ param(
     [switch]$ToHome,
     [switch]$Screen,
     [switch]$MaskNet,
+    [switch]$ShareAI,
     [string]$Compare,
     [switch]$NoWizard,
     [switch]$Help
@@ -91,6 +98,11 @@ if ($Help) {
     $raw = Get-Content -LiteralPath $PSCommandPath -Raw
     if ($raw -match '(?s)<\#(.*?)\#>') { [Console]::Out.WriteLine($Matches[1].Trim()) }
     return
+}
+
+if ($MaskNet -and $ShareAI) {
+    [Console]::Error.WriteLine('Error: -MaskNet and -ShareAI are mutually exclusive - pick one sharing mode.')
+    exit 1
 }
 
 # ---------------------------------------------------------------------------
@@ -376,7 +388,7 @@ function Get-EmptyProfile {
         generated_at   = $script:StartedAt.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
         tool           = [ordered]@{
             name = 'machine-profile'; version = $script:ToolVersion; platform = 'windows'
-            level = $Level; elevated = $false; masked = [bool]$MaskNet
+            level = $Level; elevated = $false; masked = [bool]$MaskNet; share_ai = [bool]$ShareAI
             generated_at = $script:StartedAt.ToString('yyyy-MM-dd HH:mm:ss')
             duration_seconds = $null
             powershell = $PSVersionTable.PSVersion.ToString()
@@ -2176,6 +2188,121 @@ function Invoke-NetMask {
 }
 
 # ============================================================================
+# "Share with AI Agent" redaction (additive - never replaces the secret
+# redaction). Selective, unlike -MaskNet: keeps hostnames and private/LAN
+# addresses so the report stays useful for AI troubleshooting and planning,
+# but strips anything that could identify or reach this machine from outside
+# the LAN (public IPs, MAC addresses, domain suffixes, stray email addresses).
+#
+# Applied to the STRUCTURED PROFILE, before any renderer runs - not as a
+# blind text-regex pass. A regex can't tell a public IP from a same-shaped
+# software version number (e.g. "7.6.5.0"), so this only touches fields
+# already known to hold an address (network.*, security.externally_bound),
+# leaving versions, build numbers, etc. untouched. It also means every
+# format (md/json/html/csv/xlsx) gets the same redaction for free, since
+# they all render from this one structure.
+# ============================================================================
+function Test-PrivateIPv4 {
+    param([Parameter(Mandatory)][string]$Ip)
+    $o = $Ip -split '\.'
+    if ($o.Count -ne 4) { return $false }
+    $a = [int]$o[0]; $b = [int]$o[1]
+    if ($a -eq 0)   { return $true }                        # 0.0.0.0 wildcard/any bind address
+    if ($a -eq 10)  { return $true }                        # 10.0.0.0/8
+    if ($a -eq 100 -and $b -ge 64 -and $b -le 127) { return $true }  # 100.64.0.0/10 CGNAT (Tailscale etc.)
+    if ($a -eq 127) { return $true }                        # 127.0.0.0/8 loopback
+    if ($a -eq 192 -and $b -eq 168) { return $true }         # 192.168.0.0/16
+    if ($a -eq 169 -and $b -eq 254) { return $true }         # 169.254.0.0/16 link-local
+    if ($a -eq 172 -and $b -ge 16 -and $b -le 31) { return $true }  # 172.16.0.0/12
+    return $false
+}
+
+function Test-PrivateIPv6 {
+    param([Parameter(Mandatory)][string]$Ip)
+    $l = $Ip.ToLowerInvariant()
+    if ($l -eq '::' -or $l -eq '::1') { return $true }       # any-address / loopback
+    if ($l -match '^fe[89ab][0-9a-f]:') { return $true }     # fe80::/10 link-local
+    if ($l -match '^f[cd][0-9a-f]{2}:') { return $true }     # fc00::/7 unique-local
+    return $false
+}
+
+# Classifies one address, keeping an optional "/prefix" (subnet size is
+# useful topology, not an identifier) - e.g. "8.8.8.8/24" -> "[REDACTED_PUBLIC_IP]/24".
+function Protect-AiShareIp {
+    param([AllowNull()][AllowEmptyString()][string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $Value }
+    $parts  = $Value.Split('/', 2)
+    $ip     = $parts[0]
+    $suffix = if ($parts.Count -gt 1) { "/$($parts[1])" } else { '' }
+    if ($ip -match '^(\d{1,3}\.){3}\d{1,3}$') {
+        if (Test-PrivateIPv4 $ip) { return $Value }
+        return "[REDACTED_PUBLIC_IP]$suffix"
+    }
+    if ($ip.Contains(':')) {
+        if (Test-PrivateIPv6 $ip) { return $Value }
+        return "[REDACTED_PUBLIC_IP]$suffix"
+    }
+    return $Value
+}
+
+function Invoke-AiShareRedactProfile {
+    param([Parameter(Mandatory)]$MpData)
+
+    foreach ($row in @($MpData.network.interfaces)) {
+        if ($row['mac']) { $row['mac'] = '[REDACTED_MAC_ADDRESS]' }
+        $row['ipv4'] = @($row['ipv4'] | ForEach-Object { Protect-AiShareIp $_ })
+        $row['ipv6'] = @($row['ipv6'] | ForEach-Object { Protect-AiShareIp $_ })
+    }
+    foreach ($row in @($MpData.network.listening)) {
+        $row['local_address'] = Protect-AiShareIp $row['local_address']
+    }
+    foreach ($row in @($MpData.security.externally_bound)) {
+        $row['address'] = Protect-AiShareIp $row['address']
+    }
+    foreach ($row in @($MpData.network.dns)) {
+        $row['servers'] = @($row['servers'] | ForEach-Object { Protect-AiShareIp $_ })
+    }
+    foreach ($row in @($MpData.network.routes)) {
+        $row['destination'] = Protect-AiShareIp $row['destination']
+        $row['gateway']     = Protect-AiShareIp $row['gateway']
+    }
+
+    # Domain suffix: if the FQDN is "<hostname>.<something>", redact just the
+    # suffix - keep the friendly short hostname itself. The AD/workgroup
+    # domain field follows the same rule ("WORKGROUP" is not identifying).
+    $hostname = $MpData.identity.hostname
+    $fqdn     = $MpData.identity.fqdn
+    if ($hostname -and $fqdn -and $fqdn.Length -gt $hostname.Length) {
+        $prefix = "$hostname."
+        if ($fqdn.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $MpData.identity.fqdn = "$hostname.[REDACTED_DOMAIN]"
+        }
+    }
+    if ($MpData.identity.domain -and $MpData.identity.domain -ne 'WORKGROUP') {
+        $MpData.identity.domain = '[REDACTED_DOMAIN]'
+    }
+
+    return $MpData
+}
+
+# The only piece of the report NOT sourced from the profile structure above:
+# ConvertTo-MarkdownReport reads $env:USERDOMAIN/$env:USERNAME live for the
+# "Run as" line. An exact (non-regex-shape) substring swap, so it carries
+# none of the version-number/timestamp false-positive risk a blind IP regex
+# would. Also covers email addresses as defense in depth (none are collected
+# today, but the shape is unambiguous and cheap to catch if that changes).
+function Invoke-AiShareTextPass {
+    param([Parameter(Mandatory)][string]$Text, [string]$Hostname)
+    $s = $Text
+    if ($env:USERDOMAIN -and $Hostname -and
+        -not $env:USERDOMAIN.Equals($Hostname, [StringComparison]::OrdinalIgnoreCase)) {
+        $s = [regex]::Replace($s, [regex]::Escape($env:USERDOMAIN), '[REDACTED_DOMAIN]', 'IgnoreCase')
+    }
+    $s = [regex]::Replace($s, '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', '[REDACTED_EMAIL]')
+    return $s
+}
+
+# ============================================================================
 # Markdown renderer
 # ============================================================================
 function ConvertTo-MarkdownReport {
@@ -3060,11 +3187,21 @@ function Invoke-Wizard {
     }
 
     Write-Msg ''
-    $mask = Read-Host '  Will you share this outside your organisation? Mask IPs/MACs/hostname? [y/N]'
-    if ($mask -match '^[Yy]') { $script:DoMask = $true }
+    Write-Msg '  Share this report?'
+    Write-Msg '    1) No - keep for yourself (default)'
+    Write-Msg '    2) Mask IPs/MACs/hostname entirely (sharing outside your organisation)'
+    Write-Msg '    3) Share with AI Agent - keep hostnames, LAN IPs and hardware/software'
+    Write-Msg '       context; redact public IPs, MAC addresses, and anything that could'
+    Write-Msg '       identify or reach this machine externally'
+    switch ((Read-Host '  Choose [1-3, default 1]')) {
+        '2' { $script:DoMask = $true }
+        '3' { $script:ShareAI = $true }
+        default { }
+    }
 
     Write-Msg ''
-    Write-Msg "  Summary: level=$($script:Level), destination=$(if ($script:ToScreen) { 'screen' } else { $script:DestDir }), formats=$($script:Formats -join ','), mask=$($script:DoMask)"
+    $shareLabel = if ($script:DoMask) { 'masked' } elseif ($script:ShareAI) { 'share-ai' } else { 'none' }
+    Write-Msg "  Summary: level=$($script:Level), destination=$(if ($script:ToScreen) { 'screen' } else { $script:DestDir }), formats=$($script:Formats -join ','), sharing=$shareLabel"
     $ok = Read-Host '  Proceed? [Y/n]'
     if ($ok -match '^[Nn]') { Write-Msg '  Aborted.'; exit 0 }
     Write-Msg ''
@@ -3077,6 +3214,7 @@ $script:DestDir  = $null
 $script:ToScreen = $false
 $script:Formats  = @()
 $script:DoMask   = [bool]$MaskNet
+$script:ShareAI  = [bool]$ShareAI
 
 $explicit = $PSBoundParameters.ContainsKey('Output') -or $PSBoundParameters.ContainsKey('Format') -or
             $ToHome -or $Screen -or $PSBoundParameters.ContainsKey('Level') -or
@@ -3109,6 +3247,7 @@ Write-Msg "machine-profile v$script:ToolVersion - collecting ($script:Level)..."
 $script:MP.tool.elevated = Test-IsElevated
 $script:MP.tool.level    = $script:Level
 $script:MP.tool.masked   = $script:DoMask
+$script:MP.tool.share_ai = $script:ShareAI
 if (-not $script:MP.tool.elevated) {
     Add-CollectionNote -Section 'general' -Level 'warn' -Message 'Not running elevated - BitLocker status, Windows optional features and some process details are unavailable.'
 }
@@ -3141,6 +3280,12 @@ $script:MP.notes = @($script:Notes)
 # ---- LAYER 2 applied to the WHOLE profile, so no format can bypass it ----
 $script:MP = Protect-Structure -Node $script:MP
 
+# ---- Share with AI Agent: field-aware, applied to the structure so every
+# format below (md/json/html/csv/xlsx) picks it up the same way ----
+if ($script:ShareAI) {
+    $script:MP = Invoke-AiShareRedactProfile -MpData $script:MP
+}
+
 # ---- render ----
 Write-Msg 'Rendering...'
 $jsonDepth = 12
@@ -3152,6 +3297,9 @@ if ($script:DoMask) {
     $json  = Invoke-NetMask $json
     $md    = Invoke-NetMask $md
     $short = Invoke-NetMask $short
+} elseif ($script:ShareAI) {
+    $md    = Invoke-AiShareTextPass -Text $md    -Hostname $script:MP.identity.hostname
+    $short = Invoke-AiShareTextPass -Text $short -Hostname $script:MP.identity.hostname
 }
 
 if ($script:ToScreen) {
@@ -3165,7 +3313,9 @@ if ($script:ToScreen) {
 if (-not (Test-Path -LiteralPath $script:DestDir)) {
     New-Item -ItemType Directory -Path $script:DestDir -Force | Out-Null
 }
-$baseName = if ($script:DoMask) { "masked_context_$script:Stamp" } else { "$($env:COMPUTERNAME)_context_$script:Stamp" }
+$baseName = if ($script:DoMask) { "masked_context_$script:Stamp" }
+            elseif ($script:ShareAI) { "$($env:COMPUTERNAME)_ai_share_$script:Stamp" }
+            else { "$($env:COMPUTERNAME)_context_$script:Stamp" }
 $written = New-Object System.Collections.ArrayList
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
@@ -3207,7 +3357,13 @@ Write-Msg "Done in $($script:MP.tool.duration_seconds)s. Wrote:"
 foreach ($w in $written) { Write-Msg "  $w" }
 Write-Msg ''
 Write-Msg '  The HTML report is self-contained - open it in any browser, no server needed.'
-Write-Msg '  Treat these files as sensitive: they contain hostnames, IPs and a full software inventory.'
+if ($script:ShareAI) {
+    Write-Msg '  Share with AI Agent mode: hostnames, LAN IPs and hardware/software context are kept.'
+    Write-Msg '  Public IPs, MAC addresses and domain suffixes are redacted - still review before pasting'
+    Write-Msg '  into a public or shared chat.'
+} else {
+    Write-Msg '  Treat these files as sensitive: they contain hostnames, IPs and a full software inventory.'
+}
 if (@($script:Notes | Where-Object { $_.level -eq 'warn' }).Count) {
     Write-Msg ''
     Write-Msg "  $(@($script:Notes | Where-Object { $_.level -eq 'warn' }).Count) coverage warnings - see the Coverage section of the report."
