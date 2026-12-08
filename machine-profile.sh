@@ -814,7 +814,11 @@ collect_hardware() {
     if have dmidecode && is_root && have python3; then
         slots_json=$(to 6 dmidecode -t memory 2>/dev/null | awk '
             /^Handle.*DMI type 17/{if(h)print rec; h=1; rec=""; next}
-            /Size:/{gsub(/^[ \t]+Size: /,""); rec=rec "SIZE\t" $0 "\n"}
+            # Anchored: "Non-Volatile Size: None", "Cache Size:", "Logical Size:" follow the
+            # real "Size: 32 GB" in each record and used to overwrite it (every slot read 0).
+            /^[ \t]+Size: /{gsub(/^[ \t]+Size: /,""); rec=rec "SIZE\t" $0 "\n"}
+            /^[ \t]+Type: /{gsub(/^[ \t]+Type: /,""); rec=rec "TYPE\t" $0 "\n"}
+            /^[ \t]+Form Factor: /{gsub(/^[ \t]+Form Factor: /,""); rec=rec "FF\t" $0 "\n"}
             /Locator: /{ if($0 !~ /Bank Locator/) { gsub(/^[ \t]+Locator: /,""); rec=rec "LOC\t" $0 "\n" } }
             /^[ \t]*Speed: /{gsub(/^[ \t]+Speed: /,""); rec=rec "SPEED\t" $0 "\n"}
             /Manufacturer: /{gsub(/^[ \t]+Manufacturer: /,""); rec=rec "MFR\t" $0 "\n"}
@@ -854,6 +858,8 @@ for chunk in sys.stdin.read().split("---RECSEP---"):
         "size_bytes": size_bytes if populated else 0,
         "speed_mhz": speed_mhz,
         "manufacturer": fields.get("MFR") if populated else None,
+        "type": (fields.get("TYPE") or None) if populated and fields.get("TYPE") not in ("Unknown", "Other") else None,
+        "form_factor": (fields.get("FF") or None) if populated else None,
     })
 print(json.dumps(recs))
 ' 2>/dev/null)
