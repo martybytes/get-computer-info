@@ -633,7 +633,9 @@ collect_identity_os() {
     if [[ "$name" != Omarchy* ]] && [ -r /usr/share/omarchy/version ]; then
         build=$(jq -n --arg b "$name" '$b')
         name="Omarchy"
-        version=$(head -n1 /usr/share/omarchy/version | sed 's/-[0-9]*$//')
+        # The package version is authoritative; the ARM build's version file was left at 4.0.0.alpha.
+        version=$(pacman -Q omarchy 2>/dev/null | awk '{print $2}' | sed 's/-[0-9]*$//')
+        [ -z "$version" ] && version=$(head -n1 /usr/share/omarchy/version | sed 's/-[0-9]*$//')
     fi
     # Proxmox VE is Debian underneath and leaves os-release alone.
     if have pveversion; then
