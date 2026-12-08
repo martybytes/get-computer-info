@@ -843,7 +843,9 @@ for chunk in sys.stdin.read().split("---RECSEP---"):
         parts = size.split()
         try:
             n = float(parts[0]); unit = parts[1].lower() if len(parts) > 1 else "mb"
-            mult = {"gb":1024**3, "mb":1024**2, "kb":1024}.get(unit, 1024**2)
+            # dmidecode >= 3.5 prints IEC units ("16 GiB"); older ones "16384 MB" / "16 GB".
+            mult = {"tb":1024**4, "tib":1024**4, "gb":1024**3, "gib":1024**3, "mb":1024**2, "mib":1024**2,
+                    "kb":1024, "kib":1024}.get(unit, 1024**2)
             size_bytes = int(n * mult)
         except Exception:
             size_bytes = 0
