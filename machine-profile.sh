@@ -628,6 +628,13 @@ collect_identity_os() {
     else
         add_note "system" "warn" "/etc/os-release missing; OS name/version unknown"
     fi
+    # Omarchy's ARM build (Apple Silicon) keeps Arch Linux ARM's os-release; the
+    # installed tree still says what it is. Base distro goes to os.build.
+    if [[ "$name" != Omarchy* ]] && [ -r /usr/share/omarchy/version ]; then
+        build=$(jq -n --arg b "$name" '$b')
+        name="Omarchy"
+        version=$(head -n1 /usr/share/omarchy/version | sed 's/-[0-9]*$//')
+    fi
     local kernel; kernel=$(uname -r 2>/dev/null || echo unknown)
 
     local uptime_seconds; uptime_seconds=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo null)
