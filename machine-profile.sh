@@ -635,6 +635,13 @@ collect_identity_os() {
         name="Omarchy"
         version=$(head -n1 /usr/share/omarchy/version | sed 's/-[0-9]*$//')
     fi
+    # Proxmox VE is Debian underneath and leaves os-release alone.
+    if have pveversion; then
+        build=$(jq -n --arg b "$name" '$b')
+        name="Proxmox VE"
+        version=$(pveversion 2>/dev/null | sed -n 's|^pve-manager/\([0-9.]*\).*|\1|p')
+        [ -z "$version" ] && version="unknown"
+    fi
     local kernel; kernel=$(uname -r 2>/dev/null || echo unknown)
 
     local uptime_seconds; uptime_seconds=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo null)
