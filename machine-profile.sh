@@ -729,6 +729,34 @@ collect_hardware() {
         add_note "hardware" "warn" "dmidecode not installed; system/board/firmware unavailable"
     fi
 
+    # Fallbacks that need neither root nor dmidecode. /sys/class/dmi/id carries the
+    # same SMBIOS strings (serials there are root-only and deliberately not read);
+    # Apple Silicon and other device-tree machines have no SMBIOS at all, but
+    # /proc/device-tree/model names the machine (e.g. "Apple MacBook Pro (14-inch, M2 Max, 2023)").
+    local dmi=/sys/class/dmi/id
+    rd() { [ -r "$1" ] && tr -d '\0' <"$1" 2>/dev/null | sed 's/[[:space:]]*$//'; }
+    [ -z "$sys_mfr" ]       && sys_mfr=$(rd "$dmi/sys_vendor")
+    [ -z "$sys_model" ]     && sys_model=$(rd "$dmi/product_name")
+    [ -z "$board_mfr" ]     && board_mfr=$(rd "$dmi/board_vendor")
+    [ -z "$board_product" ] && board_product=$(rd "$dmi/board_name")
+    [ -z "$fw_vendor" ]     && fw_vendor=$(rd "$dmi/bios_vendor")
+    [ -z "$fw_version" ]    && fw_version=$(rd "$dmi/bios_version")
+    [ -z "$fw_date" ]       && fw_date=$(rd "$dmi/bios_date")
+    if [ -z "$sys_chassis" ] && [ -r "$dmi/chassis_type" ]; then
+        case "$(rd "$dmi/chassis_type")" in
+            3|4|5|6|7|15|16|35|36) sys_chassis="Desktop" ;; 8|9|10|14|31|32) sys_chassis="Notebook" ;;
+            13) sys_chassis="All in One" ;; 17|23|28|29) sys_chassis="Server" ;; 30) sys_chassis="Tablet" ;;
+        esac
+    fi
+    if [ -z "$sys_model" ] && [ -r /proc/device-tree/model ]; then
+        sys_model=$(rd /proc/device-tree/model)
+        [ -z "$sys_mfr" ] && case "$sys_model" in Apple*) sys_mfr="Apple" ;; esac
+        [ -z "$sys_chassis" ] && case "$sys_model" in *MacBook*) sys_chassis="Notebook" ;; *"Mac mini"*|*"Mac Studio"*|*iMac*) sys_chassis="Desktop" ;; esac
+    fi
+    # Vendors' placeholder strings are not a model.
+    case "$sys_model" in "To Be Filled By O.E.M."|"System Product Name"|"Default string") sys_model="" ;; esac
+    case "$sys_mfr"   in "To Be Filled By O.E.M."|"System manufacturer"|"Default string") sys_mfr="" ;; esac
+
     # Serials are masked here at the source, structurally - the field VALUE
     # is just a bare serial string with no "Serial Number:" label text in it,
     # so the generic text-pattern redactor (which matches on that label
